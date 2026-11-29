@@ -1,4 +1,4 @@
-# v0.4.2 (28/11/2026)
+# v0.4.2 (29/11/2026)
 
 - Add `MatCompressorTiff` (registered in `MatCompressor.AvailableCompressors`): lossless TIFF codec via OpenCV with
   Adobe Deflate (levels 1-9, 0 stores uncompressed, `Optimal` = 3). Best for continuous-tone data (photos, depth
@@ -16,6 +16,82 @@
   channels (`Cv16F`, `Cv16BF`, `CvBool` and FP8 are converted to 8-bit), and the LZMA/Zstd schemes are not built into
   the official Windows runtime (they fall back to LZW).
 - `MatCompressorPng` and `MatCompressorTiff` share the image decoding and validation logic.
+
+## Compressors benchmark
+
+### 8U Grey (sizes in KiB; times in ms) - Portait photo of a person, 4860 KiB uncompressed
+
+| Compressor | Fastest size / ratio / comp / decomp | Optimal | SmallestSize |
+| --- | --- | --- | --- |
+| None | — | 4860 / 1.00× / 0.9 / 0.1 | — |
+| PNG | 2136 / 2.28× / 72 / 26 | 2032 / 2.39× / 135 / 25 | 1830 / 2.66× / 3016 / 25 |
+| TIFF | 2408 / 2.02× / 56 / 24 | 2325 / 2.09× / 86 / 23 | 2197 / 2.21× / 366 / 23 |
+| Deflate (= GZip = ZLib) | 3651 / 1.33× / 24 / 12 | 2935 / 1.66× / 65 / 11 | 2789 / 1.74× / 148 / 12 |
+| Brotli | 3325 / 1.46× / 18 / 15 | 2983 / 1.63× / 60 / 13 | 2184 / 2.22× / 6336 / 15 |
+| Zstandard | 3564 / 1.36× / 12 / 4.6 | 3029 / 1.60× / 21 / 4.4 | 2350 / 2.07× / 1560 / 5.9 |
+| Deflate+Delta | 3242 / 1.50× / 24 / 11 | 2081 / 2.34× / 106 / 9.5 | 2055 / 2.37× / 561 / 10 |
+| Brotli+Delta | 2186 / 2.22× / 20 / 16 | 1974 / 2.46× / 66 / 11 | 1729 / 2.81× / 7681 / 19 |
+| Zstandard+Delta | 2047 / 2.37× / 14 / 4.3 | 2092 / 2.32× / 23 / 4.8 | 1872 / 2.60× / 1991 / 5.0 |
+
+### 8U BGR (sizes in KiB; times in ms) - Portait photo of a person, 14581 KiB uncompressed
+
+| Compressor | Fastest | Optimal | SmallestSize |
+| --- | --- | --- | --- |
+| None | — | 14581 / 1.00× / 1.5 / 0.9 | — |
+| PNG | 5345 / 2.73× / 185 / 59 | 4988 / 2.92× / 323 / 57 | 4366 / 3.34× / 6549 / 56 |
+| TIFF | 6294 / 2.32× / 145 / 55 | 5990 / 2.43× / 215 / 52 | 5577 / 2.61× / 1232 / 52 |
+| Deflate (= GZip = ZLib) | 10212 / 1.43× / 69 / 27 | 8966 / 1.63× / 180 / 28 | 8172 / 1.78× / 217 / 33 |
+| Brotli | 9233 / 1.58× / 45 / 39 | 8883 / 1.64× / 160 / 36 | 6186 / 2.36× / 30093 / 53 |
+| Zstandard | 9781 / 1.49× / 33 / 12 | 8769 / 1.66× / 79 / 15 | 6892 / 2.12× / 2811 / 20 |
+| Deflate+Delta | 7863 / 1.85× / 51 / 28 | 5047 / 2.89× / 232 / 23 | 4849 / 3.01× / 1117 / 24 |
+| Brotli+Delta | 5483 / 2.66× / 53 / 40 | 4941 / 2.95× / 214 / 27 | 3869 / 3.77× / 21887 / 37 |
+| Zstandard+Delta | 5338 / 2.73× / 39 / 12 | 5204 / 2.80× / 57 / 13 | 4073 / 3.58× / 6772 / 14 |
+
+### What stands out
+
+- The delta filter is what makes photos compress. Plain stream compressors only reach 1.3–1.8×. With delta, the same compressors reach 2.3–3.8×.
+- PNG beats TIFF on this real photo, by 10–20% in size and at every level. My guess is that PNG picks a prediction method for each row while TIFF always uses a single predictor.
+- Zstandard+Delta Fastest came out smaller than Optimal on grey (2047 vs 2092 KiB) and almost the same on BGR. For this compressor, Optimal costs more time for no size gain on photos.
+- For the smallest files, Brotli+Delta SmallestSize wins at 2.81× grey and 3.77× BGR, but takes 7.7 s and 22 s to compress. Zstandard+Delta SmallestSize gets close (2.60× and 3.58×), compresses 3–4× faster, and decompresses about 3× faster.
+- Decompression is fastest with Zstandard, plain or with delta: 4–5 ms for grey and 12–14 ms for BGR. PNG and TIFF take 23–26 ms and 52–59 ms.
+
+#### Layer Image
+
+| Compressor | Level | Size KiB | Ratio | Compress ms | Decompress ms |
+| --- | --- | --- | --- | --- | --- |
+| None | — | 91990 | 1× | 12.0 | 4.2 |
+| PNG | Fastest | 639 | 144× | 328.0 | 73.3 |
+| PNG | Optimal | 633 | 145× | 330.7 | 73.0 |
+| PNG | SmallestSize | 284 | 323× | 775.8 | 80.5 |
+| TIFF | Fastest | 880 | 104× | 104.0 | 160.1 |
+| TIFF | Optimal | 874 | 105× | 103.3 | 161.2 |
+| TIFF | SmallestSize | 537 | 171× | 554.5 | 166.2 |
+| Deflate (≈ GZip, ZLib) | Fastest | 1059 | 87× | 15.2 | 5.6 |
+| Deflate (≈ GZip, ZLib) | Optimal | 257 | 358× | 32.2 | 5.4 |
+| Deflate (≈ GZip, ZLib) | SmallestSize | 246 | 374× | 561.3 | 5.0 |
+| Brotli | Fastest | 266 | 346× | 10.7 | 50.2 |
+| Brotli | Optimal | 187 | 492× | 56.5 | 37.6 |
+| Brotli | SmallestSize | 165 | 558× | 6525.2 | 45.0 |
+| Zstandard | Fastest | 213 | 431× | 11.8 | 8.6 |
+| Zstandard | Optimal | 215 | 428× | 16.5 | 9.4 |
+| Zstandard | SmallestSize | 167 | 550× | 8875.0 | 20.5 |
+| Deflate+Delta | Fastest | 1075 | 86× | 31.5 | 13.8 |
+| Deflate+Delta | Optimal | 290 | 318× | 48.9 | 13.5 |
+| Deflate+Delta | SmallestSize | 276 | 334× | 608.3 | 13.3 |
+| Brotli+Delta | Fastest | 276 | 333× | 27.8 | 56.7 |
+| Brotli+Delta | Optimal | 203 | 452× | 72.8 | 46.1 |
+| Brotli+Delta | SmallestSize | 184 | 501× | 6929.4 | 48.1 |
+| Zstandard+Delta | Fastest | 209 | 439× | 28.0 | 15.8 |
+| Zstandard+Delta | Optimal | 215 | 428× | 32.7 | 16.1 |
+| Zstandard+Delta | SmallestSize | 178 | 516× | 9417.2 | 28.6 |
+
+#### What stands out
+- Zstandard Fastest is the best choice for these layers. It made 213 KiB, smaller than the source PNG, in 12 ms to compress and 9 ms to decompress. PNG Optimal took 331 ms and 73 ms and made a file about three times bigger.
+- The delta filter doesn't help these layers. On mostly-black binary data, the delta versions are the same size or larger (Zstandard+Delta Fastest is only 2% smaller) and about twice as slow. This matches the earlier layer test.
+- Brotli Optimal is the size-focused option. It made 187 KiB at 57 ms, 12% smaller than Zstandard, but decompression takes about 4× longer (38 ms).
+- SmallestSize isn't worth it. It saves only about 20% over Zstandard Fastest but takes 6.5–9.4 s per layer for Brotli and Zstandard. At 32 parallel copies, those levels are probably also what ran the machine out of memory.
+- PNG and TIFF are the slowest and among the largest here. Our PNG Optimal output is more than twice the size of the slicer's own file for the same layer.
+
 
 # v0.4.1 (27/11/2026)
 
